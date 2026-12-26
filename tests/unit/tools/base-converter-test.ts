@@ -2,14 +2,20 @@ import { module, test } from 'qunit';
 import {
 	allBases,
 	apply,
+	baseOf,
+	flipBit,
 	format,
+	formatInWord,
 	highestDigit,
 	layout,
+	minValue,
 	operations,
+	pattern,
 	radixes,
 	read,
 	wordFitting,
 	type Radix,
+	type Reading,
 } from 'delphitools-v2/components/tools/base-converter/base-number';
 
 const [dec, hex, bin, oct] = radixes as [Radix, Radix, Radix, Radix];
@@ -48,10 +54,6 @@ module('Unit | Tool | base-converter', function () {
 		});
 		assert.deepEqual(read('0x', dec), { kind: 'empty' });
 		assert.deepEqual(read('', dec), { kind: 'empty' });
-		assert.deepEqual(read('-1', dec), {
-			kind: 'invalid',
-			character: '-',
-		});
 		assert.deepEqual(read('18446744073709551615', dec), {
 			kind: 'value',
 			value: (1n << 64n) - 1n,
@@ -59,6 +61,115 @@ module('Unit | Tool | base-converter', function () {
 		assert.deepEqual(read('18446744073709551616', dec), {
 			kind: 'tooLarge',
 		});
+	});
+
+	test('read takes a leading minus sign in every base', function (assert) {
+		const value = (n: bigint): Reading => ({
+			kind: 'value',
+			value: n,
+		});
+		assert.deepEqual(read('-1', dec), value(-1n));
+		assert.deepEqual(read('- 1_000', dec), value(-1000n));
+		assert.deepEqual(read('-ff', hex), value(-255n));
+		assert.deepEqual(read('-0xff', dec), value(-255n));
+		assert.strictEqual(baseOf('-0xff', dec), hex);
+		assert.deepEqual(read('-0', dec), value(0n));
+		assert.deepEqual(read('-', dec), { kind: 'empty' });
+		for (const text of ['--1', '1-', '1-1', '0x-1'])
+			assert.deepEqual(
+				read(text, dec),
+				{ kind: 'invalid', character: '-' },
+				text,
+			);
+		assert.deepEqual(
+			read('ffff', hex),
+			value(65535n),
+			'digits alone stay unsigned',
+		);
+		assert.deepEqual(
+			read('-9223372036854775808', dec),
+			value(minValue),
+		);
+		assert.deepEqual(read('-9223372036854775809', dec), {
+			kind: 'tooLarge',
+		});
+	});
+
+	test('a negative number reads back in every base', function (assert) {
+		for (const radix of radixes)
+			for (const n of [-1n, -128n, -40000n, minValue])
+				for (const prefixed of [false, true])
+					assert.deepEqual(
+						read(
+							format(
+								n,
+								radix,
+								prefixed,
+							),
+							radix,
+						),
+						{ kind: 'value', value: n },
+						format(n, radix, prefixed),
+					);
+	});
+
+	test("a negative number shows as two's complement in its word", function (assert) {
+		const lines = (n: bigint, word: number) =>
+			radixes.map((radix) => formatInWord(n, radix, word));
+		assert.deepEqual(lines(-1n, 8), [
+			'-1',
+			'0xFF',
+			'0b11111111',
+			'0o377',
+		]);
+		assert.deepEqual(lines(-42n, 16), [
+			'-42',
+			'0xFFD6',
+			'0b1111111111010110',
+			'0o177726',
+		]);
+		assert.strictEqual(
+			formatInWord(minValue, hex, 64),
+			'0x8000000000000000',
+		);
+		assert.deepEqual(
+			lines(123456n, 32),
+			allBases(123456n),
+			'a positive one is not padded',
+		);
+	});
+
+	test('the word leaves room for the sign bit', function (assert) {
+		const cases: [bigint, number][] = [
+			[-1n, 8],
+			[-128n, 8],
+			[-129n, 16],
+			[-32768n, 16],
+			[-32769n, 32],
+			[-(1n << 31n), 32],
+			[-(1n << 31n) - 1n, 64],
+			[minValue, 64],
+		];
+		for (const [n, word] of cases)
+			assert.strictEqual(wordFitting(n), word, String(n));
+	});
+
+	test('a flipped bit keeps a negative number in its word', function (assert) {
+		assert.strictEqual(flipBit(-1n, 0, 16), -2n);
+		assert.strictEqual(flipBit(-1n, 15, 16), 32767n);
+		assert.strictEqual(
+			flipBit(32767n, 15, 16),
+			65535n,
+			'a positive one stays unsigned',
+		);
+	});
+
+	test('operations take the bits of a negative number', function (assert) {
+		const a = pattern(-16n, 8);
+		assert.strictEqual(a, 0xf0n);
+		assert.strictEqual(apply(op('NOT'), a, undefined, 0, 8), 15n);
+		assert.strictEqual(apply(op('AND'), a, 0x3cn, 0, 8), 0x30n);
+		assert.strictEqual(apply(op('>>'), a, undefined, 4, 8), 0xfn);
 	});
 
 	test('format, highest digits and word sizes', function (assert) {

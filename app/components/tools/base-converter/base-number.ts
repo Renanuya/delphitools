@@ -44,6 +44,9 @@ export const words = [8, 16, 32, 64];
 
 export const maxValue = (1n << 64n) - 1n;
 
+/** The lowest number 64 bits hold in two's complement. */
+export const minValue = -(1n << 63n);
+
 export type Reading =
 	| { kind: 'empty' }
 	| { kind: 'value'; value: bigint }
@@ -73,9 +76,12 @@ export function valueOf(reading: Reading): bigint | undefined {
 	return reading.kind === 'value' ? reading.value : undefined;
 }
 
-/** The base the text is read in: its prefix's, else `radix`; in hex, 0b is digits. */
+/**
+ * The base the text is read in: its prefix's, after any minus sign, else
+ * `radix`; in hex, 0b is digits.
+ */
 export function baseOf(text: string, radix: Radix): Radix {
-	const body = text.toLowerCase().replace(/\s/g, '');
+	const body = text.toLowerCase().replace(/\s/g, '').replace(/^-/, '');
 	return (
 		[hex, binary, octal].find(
 			(r) =>
@@ -87,10 +93,13 @@ export function baseOf(text: string, radix: Radix): Radix {
 
 /**
  * A number typed in `radix`. A 0x, 0b or 0o prefix picks its own base;
- * underscores, spaces and apostrophes between digits are separators.
+ * underscores, spaces and apostrophes between digits are separators. A leading
+ * minus sign negates in any base; digits alone are never read as negative.
  */
 export function read(text: string, radix: Radix): Reading {
 	let body = text.toLowerCase().replace(/[_'\s]/g, '');
+	const negative = body.startsWith('-');
+	if (negative) body = body.slice(1);
 	const detected = baseOf(body, radix);
 	if (body.startsWith(detected.prefix))
 		body = body.slice(detected.prefix.length);
@@ -100,17 +109,32 @@ export function read(text: string, radix: Radix): Reading {
 	);
 	if (foreign !== undefined)
 		return { kind: 'invalid', character: foreign };
-	const value = BigInt((detected.prefix || '') + body);
-	return value > maxValue
+	const magnitude = BigInt((detected.prefix || '') + body);
+	const value = negative ? -magnitude : magnitude;
+	return value > maxValue || value < minValue
 		? { kind: 'tooLarge' }
 		: { kind: 'value', value };
 }
 
+/** The number in `radix`, a negative one as a minus sign and its magnitude. */
 export function format(value: bigint, radix: Radix, prefixed = false) {
+	const magnitude = value < 0n ? -value : value;
 	return (
+		(value < 0n ? '-' : '') +
 		(prefixed ? radix.prefix : '') +
-		value.toString(radix.radix).toUpperCase()
+		magnitude.toString(radix.radix).toUpperCase()
 	);
+}
+
+/** The bits of the value in a word of `word` bits: two's complement if negative. */
+export function pattern(value: bigint, word: number) {
+	return BigInt.asUintN(word, value);
+}
+
+/** The value with one bit of its word flipped; a negative one is read back signed. */
+export function flipBit(value: bigint, bit: number, word: number) {
+	const flipped = value ^ (1n << BigInt(bit));
+	return value < 0n ? BigInt.asIntN(word, flipped) : flipped;
 }
 
 /** The highest digit of a base: 9, F, 1, 7. */
@@ -118,9 +142,15 @@ export function highestDigit(radix: Radix) {
 	return (radix.radix - 1).toString(radix.radix).toUpperCase();
 }
 
-/** The smallest of 8, 16, 32 and 64 bits that holds the value. */
+/**
+ * The smallest of 8, 16, 32 and 64 bits that holds the value; a negative one
+ * needs a sign bit too, so 8 bits hold -128 to 255.
+ */
 export function wordFitting(value: bigint) {
-	const bits = value.toString(2).length;
+	const bits =
+		value < 0n
+			? (~value).toString(2).length + 1
+			: value.toString(2).length;
 	return words.find((w) => bits <= w) ?? 64;
 }
 
@@ -147,6 +177,15 @@ export function apply(
 		default:
 			return shift >= 64 ? 0n : a >> BigInt(shift);
 	}
+}
+
+/** The value in one base: signed in decimal, else the bits of its word. */
+export function formatInWord(value: bigint, radix: Radix, word: number) {
+	return format(
+		radix.radix === 10 ? value : pattern(value, word),
+		radix,
+		true,
+	);
 }
 
 /** One number line per base, prefixed: the omnibox answer and the Values block. */

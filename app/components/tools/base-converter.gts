@@ -15,11 +15,15 @@ import CanonValueLine from 'delphicanon/components/canon-value-line';
 import {
 	apply,
 	baseOf,
+	flipBit,
 	format,
+	formatInWord,
 	highestDigit,
 	idealHeight,
 	maxValue,
+	minValue,
 	operations,
+	pattern,
 	radixes,
 	read,
 	valueOf,
@@ -102,9 +106,10 @@ export default class BaseConverter extends Component {
 	}
 
 	get needed() {
-		const a = this.a ?? 0n;
-		const b = this.b ?? 0n;
-		return wordFitting(a > b ? a : b);
+		return Math.max(
+			wordFitting(this.a ?? 0n),
+			wordFitting(this.b ?? 0n),
+		);
 	}
 
 	get word() {
@@ -128,14 +133,16 @@ export default class BaseConverter extends Component {
 	}
 
 	get result() {
-		const { a } = this;
+		const { a, b, word } = this;
 		return this.bitwise && a !== undefined
 			? apply(
 					this.operation,
-					a,
-					this.b,
+					pattern(a, word),
+					b === undefined
+						? undefined
+						: pattern(b, word),
 					this.shiftAmount,
-					this.word,
+					word,
 				)
 			: undefined;
 	}
@@ -174,7 +181,7 @@ export default class BaseConverter extends Component {
 			value:
 				value === undefined
 					? undefined
-					: format(value, radix, true),
+					: formatInWord(value, radix, this.word),
 		}));
 	}
 
@@ -256,19 +263,26 @@ export default class BaseConverter extends Component {
 				? value === maxValue
 					? value
 					: value + 1n
-				: value === 0n
-					? 0n
+				: value === 0n || value === minValue
+					? value
 					: value - 1n;
 		this.text = format(next, this.radix);
 	};
 
 	toggle = (operand: number, bit: number) => {
-		const flip = 1n << BigInt(bit);
+		const { word } = this;
 		if (operand === 0)
-			this.text = format((this.a ?? 0n) ^ flip, this.radix);
+			this.text = format(
+				flipBit(this.a ?? 0n, bit, word),
+				this.radix,
+			);
 		else
 			this.operandText = format(
-				(valueOf(this.operandReading) ?? 0n) ^ flip,
+				flipBit(
+					valueOf(this.operandReading) ?? 0n,
+					bit,
+					word,
+				),
 				this.radix,
 			);
 	};
